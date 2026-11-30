@@ -934,3 +934,80 @@ python -m rm27_sim.simulation.field_collision /path/to/rmuc2027_battlefield_mjcf
 碰撞，並讓正面裝甲板及前框薄殼向內延伸、外表面對齊可見模型。
 凸形模式逐一處理連通部件並檢查每個來源三角面到凸包面的誤差，超限即失敗，
 不會將分離部件連成一塊。來源雜湊變更、缺少來源或未命中裝甲板選取範圍也會失敗。
+
+## PX4 first-flight integration
+
+`python -m rm27_sim.autopilot.first_flight --help` describes the bounded fixture
+for a separately owned mission running against a local PX4 SITL instance. Install
+this package with `python -m pip install -e '.[sitl]'` and install the matching
+`rm27_px4_sitl` backend from
+[rm27_drone_px4](https://github.com/shiuhou/rm27_drone_px4). The backend must support
+the actuator-recording callback. Its source hashes are recorded with each run;
+an older installed wheel is not made current by editing its source checkout.
+
+Supply explicit `--aircraft`, `--firmware`, `--mission`, `--config` and a new
+`--output` directory. Aircraft registry/payload, compiled PX4 firmware, mission
+entry and reviewed mission configuration are external inputs, not downloads or
+assets bundled with this component. In the integration workspace, see
+[`onboard/README.md`](https://github.com/shiuhou/rm27_drones/blob/main/onboard/README.md)
+for the complete command and the mission's lifecycle/admission requirements.
+`--external-mission` publishes configuration for a separately launched mission;
+its fixture and mission IPv4 endpoints must be explicit.
+
+The fixture checks ASM2 1.0.0 / 142 g / collision proxy 0.1.0 and the registered
+MuJoCo version (retained checks use 3.12.0). It preserves geometry, full inertia
+and actuator dynamics, selecting the registered 1 ms free-flight step. It keeps
+the established single-step integration path; no batch-step or engine patch is
+included. The 0.1 ms contact profile is a different model condition.
+
+`--profile flow`, `mtf`, `flow_no_mag` and `mtf_no_mag` select the PX4 backend's
+numerical flow/range sensor profiles. Their EKF2 aiding is separate from GPS/EV
+and from the simulator truth used for independent scoring. These profiles are
+not image-derived optical flow, sensor calibration or hardware qualification.
+`--scene flat` uses the bounded flat fixture; `--scene native` retains the
+registered native field corridor, including crossing geometry and its ground
+reference. The native route's full-flight performance remains unresolved; the
+existing failed result must not be replaced by passing geometry/unit checks.
+
+Optional rendered bearings use `--visual-detector` and `--vision-config`, the
+separately installed `rm27_tracking` recording package and its compiled
+`dart_rgb_stream` host detector. `--marker-light` changes only the declared
+rendering emission, retaining source geometry and collision. The three
+`configs/visual_*.json` profiles support the retained helper checks and require
+their pinned external scene. `visual_heading` and `px4_hover` are included for
+their measurement/navigation helpers; their legacy experiment runners are
+outside this first-flight entry's supported scope. Those runners also need the
+unpublished MicroPlant MJB/normalized-actuator integration, which is not included
+here. Passing helper checks does not qualify those entry points.
+
+Each output retains model/config/source identities, numerical sensor settings,
+mission evidence, PX4 logs, independent truth and `actuator_commands.jsonl`.
+The journal covers startup zeros and each completed HIL command application,
+with FC timestamps, simulation intervals, host boundaries and motor mapping.
+Fresh zero rotor activation is a declared initial condition, not measured rotor
+state. Missing, incomplete or changed evidence cannot qualify a run.
+`--assess-output` reassesses saved evidence without launching a flight.
+Saved-reference and rate-response missions retain their own endpoint/hold and
+response assessments; they do not establish full-curve or contact qualification.
+
+`SceneClearance` also accepts a compiled model with explicit aircraft body,
+private static-scene data and a query-frame transform. It preserves nonaircraft
+joints and queries geometry without mutating or integrating the live model.
+Frozen obstacle poses are not future-motion predictions.
+
+The focused component checks below do not launch PX4 or a flight. External-asset
+checks accept `RM27_INTEGRATION_ROOT` to locate the existing shared aircraft,
+detector and configuration; if absent, those checks report skips. The variable
+does not add the integration workspace to Python imports.
+
+```bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1 MUJOCO_GL=egl \
+  python -m pytest -q tests/test_first_flight_plant.py tests/test_first_flight_recording.py \
+  tests/test_visual_sensor.py tests/test_scene_clearance.py tests/test_vision_observer.py \
+  tests/test_visual_heading.py tests/test_vision_validation.py tests/test_onboard_camera.py \
+  tests/test_px4_hover.py tests/test_field_migration.py
+```
+
+Report headless component checks, headless closed-loop SITL, live-view simulation
+and hardware results separately. Passing these tests does not authorize or
+qualify firmware changes, device operations or real flight.
