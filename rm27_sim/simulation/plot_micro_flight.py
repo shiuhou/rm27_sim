@@ -1,6 +1,7 @@
 """Plot recorded flight evidence: python -m rm27.simulation.plot_micro_flight RUN_DIR."""
 
 import argparse
+import gzip
 import json
 from pathlib import Path
 import textwrap
@@ -13,13 +14,23 @@ from matplotlib.patches import Patch
 import numpy as np
 
 
+def _open_frames_jsonl(run_dir: Path):
+    plain = run_dir / "frames.jsonl"
+    if plain.exists():
+        return plain.open("rt", encoding="utf-8")
+    compressed = run_dir / "frames.jsonl.gz"
+    if compressed.exists():
+        return gzip.open(compressed, "rt", encoding="utf-8")
+    return plain.open("rt", encoding="utf-8")
+
+
 def plot(run_dir):
     run_dir = Path(run_dir).resolve()
     summary = json.loads((run_dir / "summary.json").read_text())
     metadata = json.loads((run_dir / "metadata.json").read_text())
     origin = np.asarray(metadata["origin_nwu"], dtype=float)
     samples, phases = [], []
-    with (run_dir / "frames.jsonl").open() as frames:
+    with _open_frames_jsonl(run_dir) as frames:
         for line in frames:
             row = json.loads(line)
             position = np.asarray(row["truth"]["position_nwu"], dtype=float) - origin

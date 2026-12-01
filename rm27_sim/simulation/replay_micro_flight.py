@@ -1,11 +1,22 @@
 """Replay logged motor inputs exactly: python -m rm27.simulation.replay_micro_flight RUN_DIR."""
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+
+
+def _open_frames_jsonl(run_dir: Path):
+    plain = run_dir / "frames.jsonl"
+    if plain.exists():
+        return plain.open("rt", encoding="utf-8")
+    compressed = run_dir / "frames.jsonl.gz"
+    if compressed.exists():
+        return gzip.open(compressed, "rt", encoding="utf-8")
+    return plain.open("rt", encoding="utf-8")
 
 
 def encoded(value):
@@ -107,7 +118,7 @@ def replay(run_dir, render=False):
 
         previous_count = None
         last_phase = None
-        with (run_dir / "frames.jsonl").open() as frames:
+        with _open_frames_jsonl(run_dir) as frames:
             for line in frames:
                 row = json.loads(line)
                 count = row["frame_count"]

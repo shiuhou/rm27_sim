@@ -4,7 +4,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 from .actuators import PLANT_ROTORS, pwm_to_thrust
-from .frames import attitude_to_ap, specific_force, to_ap
+from .frames import extract_ap_state, extract_truth
 
 MODEL = Path(__file__).resolve().parents[1] / "models/quadrotor_m1.xml"
 
@@ -35,27 +35,9 @@ class Plant:
 
     def state(self):
         d = self.data
-        rotation = d.xmat[self.body].reshape(3, 3)
-        state = {
-            "timestamp": float(d.time),
-            "imu": {
-                "gyro": to_ap(d.qvel[3:6]).tolist(),
-                "accel_body": specific_force(
-                    rotation, d.qacc[:3], self.model.opt.gravity
-                ).tolist(),
-            },
-            "position": to_ap(d.qpos[:3]).tolist(),
-            "velocity": to_ap(d.qvel[:3]).tolist(),
-            "quaternion": attitude_to_ap(d.qpos[3:7]).tolist(),
-        }
-        return state
+        return extract_ap_state(
+            self.model, d, self.body, d.qpos, d.qvel, d.qacc[:3]
+        )
 
     def truth(self):
-        return {
-            "position_nwu": self.data.qpos[:3].tolist(),
-            "velocity_nwu": self.data.qvel[:3].tolist(),
-            "quaternion_flu_to_nwu": self.data.qpos[3:7].tolist(),
-            "body_rates_flu": self.data.qvel[3:6].tolist(),
-            "command_thrust_n": self.data.ctrl.tolist(),
-            "actual_thrust_n": self.data.actuator_force.tolist(),
-        }
+        return extract_truth(self.data, self.data.qpos, self.data.qvel)
