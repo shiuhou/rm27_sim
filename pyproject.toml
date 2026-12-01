@@ -9,6 +9,9 @@ description = "RM27 shared native simulation, scenes, sensing and replay"
 requires-python = ">=3.12,<3.13"
 dependencies = ["numpy>=2", "scipy>=1.13", "mujoco>=3.12", "Pillow>=10"]
 
+[project.optional-dependencies]
+ulog = ["pyulog>=1.2,<2", "matplotlib>=3.9"]
+
 [tool.setuptools]
 py-modules = ["fly", "m3_sensors", "m3_estimator", "ipc_protocol"]
 include-package-data = false

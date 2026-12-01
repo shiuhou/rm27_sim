@@ -25,6 +25,19 @@ def add(root, cfg):
     if p.shape != (3,) or n.shape != (3,) or not np.isfinite([p, n]).all() or np.linalg.norm(n) < 1e-8:
         raise ValueError('Invalid target position/normal')
     n /= np.linalg.norm(n)
+    carriage = root.find("worldbody/body[@name='blue_rail_carriage']")
+    if carriage is not None:
+        # Existing native armor/lens already collide; add semantic sites only.
+        fixed = ET.SubElement(root.find('worldbody'), 'body', name='rm27_base_frame')
+        ET.SubElement(fixed, 'site', name='rm27_base_armor_center', pos=vector(p),
+                      zaxis=vector(n), size='.002', rgba='0 0 0 0')
+        pivot = np.fromstring(carriage.get('pos', '0 0 0'), sep=' ')
+        quat = np.fromstring(carriage.get('quat', '1 0 0 0'), sep=' ')
+        rotation = np.zeros(9); mujoco.mju_quat2Mat(rotation, quat)
+        local = rotation.reshape(3, 3).T @ (np.asarray(cfg['marker_center_m'])-pivot)
+        ET.SubElement(carriage, 'site', name='rm27_base_marker_center',
+                      pos=vector(local), size='.002', rgba='0 0 0 0')
+        return p, n
     width, length, thickness = cfg['armor_dimensions_m']
     if min(width, length, thickness, cfg['marker_radius_m']) <= 0:
         raise ValueError('Target dimensions must be positive')
@@ -56,10 +69,15 @@ def add(root, cfg):
 def build(scene, output, config=ROOT/'configs/base_target.json'):
     scene, output = Path(scene).resolve(), Path(output).resolve()
     cfg = json.loads(Path(config).read_text())
-    field = resolve_asset(cfg['field_path'])
+    if cfg.get('field_config'):
+        from .field import current_field
+        field, _, _ = current_field(config=ROOT/cfg['field_config'])
+    else:
+        field = resolve_asset(cfg['field_path'])
     if hashlib.sha256(field.read_bytes()).hexdigest() != cfg['field_sha256']:
         raise ValueError('Field changed; review the target placement')
-    root = ET.parse(scene).getroot()
+    from .field import expanded_root
+    root = expanded_root(scene)
     # Resolve file references against the input compiler's asset directories.
     compiler = root.find('compiler')
     for e in root.findall('asset/*'):
@@ -102,6 +120,10 @@ def build(scene, output, config=ROOT/'configs/base_target.json'):
                                'Armor patch lies on a candidate mesh surface; target identity is provisional.',
                                'Only armor patch collides; surrounding base is still visual-only.',
                                'Green geometry does not model 520 nm emission, approximately 10 cd intensity, illumination state, bloom, exposure or a camera.'])
+    if root.find("worldbody/body[@name='blue_rail_carriage']") is not None:
+        report.update(status='Native field collision retained; semantic target sites added',
+                      limitations=['Marker site follows the carriage; lower armor site stays fixed.',
+                                   'No flight, optical-response or high-speed dart qualification.'])
     (output/'target.json').write_text(json.dumps(report, indent=2))
     print(output/'scene.xml')
 

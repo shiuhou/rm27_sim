@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import mujoco
 import numpy as np
+from rm27_sim.simulation.micro_plant import vehicle_layout
 
 
 def main():
@@ -14,8 +15,7 @@ def main():
     model = mujoco.MjModel.from_xml_path(str(args.scene.resolve()))
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    if model.nq != 28 or model.nu != 16:
-        raise ValueError("Expected four free vehicles and sixteen motors")
+    layout = vehicle_layout(model)
     initial = data.qpos.copy()
     initial_contacts = data.ncon
     if initial_contacts:
@@ -39,8 +39,9 @@ def main():
         slot = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f"slot_{i+1}")
         if slot < 0:
             raise ValueError("Missing slot")
-        p = data.qpos[i * 7 : i * 7 + 3]
-        drift = float(np.linalg.norm(p[:2] - initial[i * 7 : i * 7 + 2]))
+        qa = layout[i]["qadr"]
+        p = data.qpos[qa:qa+3]
+        drift = float(np.linalg.norm(p[:2] - initial[qa:qa+2]))
         height = float(p[2] - data.site_xpos[slot, 2])
         bottom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f"drone_{i+1}_bottom")
         expected_height = -float(model.site_pos[bottom, 2]) if bottom >= 0 else 0.02

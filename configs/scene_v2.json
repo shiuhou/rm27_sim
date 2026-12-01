@@ -2,21 +2,11 @@
   "schema_version": 1,
   "drone_config": "configs/drone_v2.json",
   "field": {
-    "path": "rm27/simulation/field/rmuc2026_battlefield_mjcf/model.xml",
-    "commit": "67c13270e213cf3f69da2619e349eed273432330"
+    "config": "configs/field.json"
   },
   "dock": {
-    "source": "data/references/cad_raw/dock.STEP",
-    "source_sha256": "1df1750e198d7f7012ba3489cc094cba63bbb179142dca64d2f1968c354ea72f",
-    "platform_body": "center_hangar_red",
-    "support_geom": "field__collision__hangar_red_top_plate",
-    "yaw_degrees": 0,
-    "slot_order": [
-      "slot_1",
-      "slot_2",
-      "slot_3",
-      "slot_4"
-    ]
+    "existing_body": "rmuc2027_dock_negative_xy",
+    "placement_note": "Reuse the negative-XY dock already in the reviewed field; retain its world pose."
   },
   "mission": {
     "development_priority": "single_vehicle_complete_mission_reliability",
@@ -43,5 +33,5 @@
     "commit": "2369d7d207818160e2d140b16118a53f99491b66",
     "field_commit": "dcf1202f04e1ba31ab5dffac6b2c1c26f1129453"
   },
-  "vehicle_evidence": "Ver2 150 g separate model; historical 180 g mission results do not transfer"
+  "vehicle_evidence": "Ver2 150 g current development scene; historical 180 g or old-map mission results do not transfer."
 }

@@ -232,7 +232,7 @@ def exercise(scene, *, seed=0, random_targets=5, video=None, speed=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--scene', type=Path, default=Path('artifacts/base_rail/model.xml'))
+    parser.add_argument('--scene', type=Path, help='Defaults to the verified current development field')
     parser.add_argument('--controller', type=int, help=argparse.SUPPRESS)
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--speed', type=float, help='Command speed in m/s; defaults to the scene setting (0.15)')
@@ -241,6 +241,9 @@ def main():
     parser.add_argument('--video', type=Path)
     parser.add_argument('--report', type=Path)
     args = parser.parse_args()
+    if args.scene is None and args.controller is None:
+        from rm27_sim.integration.field import current_field
+        args.scene = current_field()[0]
     if args.speed is not None and (not np.isfinite(args.speed) or args.speed <= 0):
         parser.error('--speed must be finite and greater than zero (m/s)')
     if args.controller is not None: controller(args.controller)

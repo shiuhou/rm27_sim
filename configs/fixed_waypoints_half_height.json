@@ -1,0 +1,29 @@
+{
+  "scene_directory": "artifacts/passive-hover-half-height-001/scene",
+  "rise_above_start_m": 1.3,
+  "hover_height_m": 1.3635,
+  "hover_duration_s": 5,
+  "max_simulation_s": 55,
+  "max_wall_s": 180,
+  "max_horizontal_error_m": 0.1,
+  "max_vertical_error_m": 0.1,
+  "max_hover_speed_m_s": 0.15,
+  "max_tilt_deg": 10,
+  "px4_parameters": {
+    "MC_YAW_P": 1.0,
+    "MC_YAW_TQ_CUTOFF": 10.0,
+    "EKF2_RNG_CTRL": 0
+  },
+  "fixed_waypoints": {
+    "positions_ned_m": [[-0.8, 0.0, -1.3635], [-0.8, 0.6, -1.3635]],
+    "speed_m_s": 0.25
+  },
+  "camera": {
+    "width": 640,
+    "height": 480,
+    "fps": 10,
+    "max_frames": 550,
+    "max_payload_bytes": 536870912,
+    "vertical_fov_degrees": 70
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "assumptions": "Software diagnostic only. fx=fy=1344 pixels, centered principal point and zero distortion match the existing detector normalization hypothesis, not camera calibration. Fixed identity FRD-to-NED reference and forward-facing level mount are hypothetical, not measured aircraft pose. No output feedback to the recorded camera.",
+  "camera": {
+    "width": 1344,
+    "height": 760,
+    "vertical_fov_degrees": 31.575237558875934,
+    "xyaxes": [
+      0,
+      -1,
+      0,
+      0,
+      0,
+      1
+    ],
+    "position_body_m": [
+      0,
+      0,
+      0
+    ]
+  },
+  "reference_quaternion_wxyz": [
+    1,
+    0,
+    0,
+    0
+  ],
+  "initial_yaw_rad": 0,
+  "max_yaw_rate_deg_s": 30,
+  "max_observation_age_s": 0.3,
+  "max_output_bytes": 67108864
+}

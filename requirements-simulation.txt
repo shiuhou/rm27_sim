@@ -1,5 +1,6 @@
 # Standalone scene composition, mission runtime and replay. No RL training stack.
 -r requirements.txt
+mujoco==3.17.0  # Current development field; keep historical replay environments separate.
 scipy>=1.13
 cadquery-ocp==8.0.1.0.0
 trimesh>=4.0

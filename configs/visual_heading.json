@@ -1,0 +1,34 @@
+{
+  "scene": {
+    "subset": "artifacts/2027-base-dock-ready",
+    "expected_scene_sha256": "12ff07734cb22530a84b6786db9b7fa182e360cf0f38b0cadc1dc869b00e2e5e",
+    "lift_height_m": 0.6,
+    "beacon": {
+      "center_world_m": [1.96762405, -1.1366742002250159, 4.368],
+      "front_normal_world": [-1, 0, 0],
+      "radius_m": 0.07
+    }
+  },
+  "px4_parameters": {"MC_YAW_P": 1.0, "MC_YAW_TQ_CUTOFF": 10.0},
+  "hover_duration_s": 5,
+  "max_simulation_s": 55,
+  "max_wall_s": 240,
+  "max_horizontal_error_m": 0.1,
+  "max_vertical_error_m": 0.1,
+  "max_hover_speed_m_s": 0.15,
+  "max_tilt_deg": 10,
+  "camera": {
+    "width": 640, "height": 480, "fps": 10,
+    "max_frames": 550, "max_payload_bytes": 536870912,
+    "vertical_fov_degrees": 70
+  },
+  "visual": {
+    "mode": "heading", "initial_yaw_degrees": 15,
+    "max_observation_age_s": 0.3,
+    "max_yaw_rate_deg_s": 30,
+    "max_bearing_error_deg": 2,
+    "max_segment_s": 20,
+    "stand_off_m": 1,
+    "approach_speed_m_s": 0.2
+  }
+}

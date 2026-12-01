@@ -13,10 +13,10 @@ def main():
     m = mujoco.MjModel.from_xml_path(str(args.scene.resolve()))
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
-    identifier = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "rm27_dock")
+    identifier = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "dock_frame")
     if identifier < 0:
-        raise ValueError("No rm27_dock body")
-    center = d.xpos[identifier].copy()
+        raise ValueError("No dock_frame site")
+    center = d.site_xpos[identifier].copy()
     center[2] += 0.15
     r = mujoco.Renderer(m, height=700, width=1000)
     canvas = Image.new("RGB", (2000, 1460), "white")
