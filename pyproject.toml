@@ -11,6 +11,7 @@ dependencies = ["numpy>=2", "scipy>=1.13", "mujoco>=3.12", "Pillow>=10"]
 
 [project.optional-dependencies]
 sitl = ["pymavlink==2.4.49", "pyulog>=1.2,<2"]
+ulog = ["pyulog>=1.2,<2", "matplotlib>=3.9"]
 
 [tool.setuptools]
 py-modules = ["fly", "m3_sensors", "m3_estimator", "ipc_protocol"]

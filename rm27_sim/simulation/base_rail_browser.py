@@ -32,7 +32,7 @@ def apply_target_input(rail, keys, pressed):
 
 def main() -> None:
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument("--scene", type=Path, required=True, help="External complete moving-field model.xml")
+  parser.add_argument("--scene", type=Path, help="Defaults to the verified current development field")
   parser.add_argument("--model", type=Path, help="Optional external MJCF to attach")
   parser.add_argument("--prefix", default="object/", help="Prefix for attached model names")
   parser.add_argument("--position", type=float, nargs=3, default=(0, 0, 0), metavar=("X", "Y", "Z"))
@@ -55,7 +55,8 @@ def main() -> None:
     parser.error("--first-person requires --fpv-camera")
   if not math.isfinite(args.target_speed) or args.target_speed <= 0:
     parser.error("--target-speed must be finite and positive")
-  arena = args.scene
+  from rm27_sim.integration.field import current_field
+  arena = args.scene if args.scene is not None else current_field()[0]
   attachments = [Attachment(args.model, args.prefix, tuple(args.position))] if args.model else []
   sim = Simulation(load_scene(arena, attachments))
   import mujoco

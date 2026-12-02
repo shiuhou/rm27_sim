@@ -1,0 +1,4 @@
+# Install alongside the recording's exact MuJoCo version and rm27-tracking wheel.
+# Do not use requirements-base-rail-browser.txt for a MuJoCo 3.12 recording.
+mjviser==0.0.14
+viser==1.1.1

@@ -219,6 +219,12 @@ class ContactScorer:
                 normal_speed_m_s=normal_speed, tangent_speed_m_s=tangent_speed,
                 attitude_error_deg=attitude_error, surface_normal_error_deg=surface_error,
                 point_world_m=contact.pos.tolist(), force_N=float(wrench[0]),
+                solver_contact_index=index, solver_geom_ids=[first, second],
+                solver_pair_normal_world=contact.frame[:3].tolist(),
+                surface_to_aircraft_normal_world=outward.tolist(),
+                signed_distance_m=float(contact.dist),
+                solver_interval_start_s=float(before.timestamp),
+                solver_interval_end_s=float(data.time),
                 rejected=[name for name, passed in checks.items() if not passed],
             ))
         return records

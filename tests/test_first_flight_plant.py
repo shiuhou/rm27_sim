@@ -105,7 +105,8 @@ def test_aircraft_state_uses_ned_frd_while_native_values_remain_unchanged():
     np.testing.assert_array_equal(aircraft.data.qvel, native_qvel)
 
 
-def test_normalized_rotors_route_to_registered_actuators_and_reject_invalid_inputs(monkeypatch):
+@pytest.mark.parametrize('steps', [1, 4])
+def test_normalized_rotors_route_to_registered_actuators_and_reject_invalid_inputs(monkeypatch, steps):
     aircraft = Aircraft.__new__(Aircraft)
     aircraft.model = object()
     aircraft.data = SimpleNamespace(ctrl=np.full(5, -1.))
@@ -114,15 +115,20 @@ def test_normalized_rotors_route_to_registered_actuators_and_reject_invalid_inpu
     calls = []
     monkeypatch.setattr(mujoco, "mj_step", lambda model, data: calls.append("step"))
     monkeypatch.setattr(mujoco, "mj_forward", lambda model, data: calls.append("forward"))
-    advance = aircraft.step_normalized
+    advance = aircraft.step_normalized if steps == 1 else lambda values: aircraft.step_normalized_batch(values, steps)
     advance([0., .25, .5, 1.])
     np.testing.assert_array_equal(aircraft.data.ctrl, [1., 8., 3., 0., -1.])
-    expected_calls = ["step", "forward"]
+    expected_calls = ["step"] * steps + ["forward"]
     assert calls == expected_calls
     previous = aircraft.data.ctrl.copy()
     for invalid in ([], [0, 0, 0], [[0, 0, 0, 0]], [0, 0, 0, -.01], [0, 0, 0, 1.01],
                     [0, 0, 0, float("nan")], [0, 0, 0, float("inf")]):
         with pytest.raises(ValueError, match="Invalid normalized rotor command"):
             advance(invalid)
+        np.testing.assert_array_equal(aircraft.data.ctrl, previous)
+        assert calls == expected_calls
+    for invalid_count in (0, -1, 1.5, True):
+        with pytest.raises(ValueError, match='positive integer'):
+            aircraft.step_normalized_batch([0., 0., 0., 0.], invalid_count)
         np.testing.assert_array_equal(aircraft.data.ctrl, previous)
         assert calls == expected_calls

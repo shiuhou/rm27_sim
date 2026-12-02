@@ -278,3 +278,4 @@ class OnboardRecording:
                     failure.add_note(f'Camera cleanup also failed: {close_error}')
         if error is None and failure is not None:
             raise failure
+

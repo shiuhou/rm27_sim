@@ -695,11 +695,23 @@ class Aircraft:
         save(output / 'model.json', self.identity)
 
     def step_normalized(self, controls):
+        self.step_normalized_batch(controls, 1)
+
+    def step_normalized_batch(self, controls, steps):
+        """Hold one command for native steps; publish derived state at the end.
+
+        This endpoint-only API is for the current sensor/plugin/callback-free
+        Aircraft model. Intermediate contact/sensor observers use single steps.
+        Each mj_step retains the model's integrator, timestep and checks.
+        """
+        if type(steps) is not int or steps <= 0:
+            raise ValueError('Native step count must be a positive integer')
         controls = np.asarray(controls, float)
         if controls.shape != (4,) or not np.isfinite(controls).all() or np.any((controls < 0) | (controls > 1)):
             raise ValueError('Invalid normalized rotor command')
         self.data.ctrl[self.motors] = controls * self.maximum
-        mujoco.mj_step(self.model, self.data)
+        for _ in range(steps):
+            mujoco.mj_step(self.model, self.data)
         mujoco.mj_forward(self.model, self.data)
 
     def state(self):

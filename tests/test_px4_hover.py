@@ -1,8 +1,14 @@
 """Admission and scoring gates for the fixed-position, camera-passive SITL run."""
 import copy
+import json
 import math
+from pathlib import Path
+import subprocess
+import sys
+
 import pytest
 from pymavlink.dialects.v20 import common as mavlink
+
 from rm27_sim.autopilot.px4_hover import _configuration, _hover_score, _navigation, _parameters_match
 
 
@@ -101,3 +107,175 @@ def test_fixed_waypoints_require_passive_hover_termination_before_output(tmp_pat
     with pytest.raises(ValueError, match='without a visual experiment'):
         run_hover(tmp_path/'absent.mjb', tmp_path/'output', tmp_path/'firmware', values)
     assert not (tmp_path/'output').exists()
+
+
+def camera_config(tmp_path):
+    values = dict(config(), scene_config='configs/scene_v2.json')
+    values['camera'] = dict(width=64, height=48, fps=10., max_frames=450,
+                            max_payload_bytes=450 * 64 * 48 * 3)
+    path = tmp_path / 'hover-camera.json'
+    path.write_text(json.dumps(values))
+    return path
+
+
+def test_camera_orchestrator_configuration_requires_existing_json_object(tmp_path):
+    from rm27_sim.autopilot.px4_camera import load_config
+    path = tmp_path / 'missing.json'
+    with pytest.raises(FileNotFoundError):
+        load_config(path)
+    path.write_text('{')
+    with pytest.raises(json.JSONDecodeError):
+        load_config(path)
+    path.write_text('[]')
+    with pytest.raises(ValueError, match='JSON object'):
+        load_config(path)
+
+
+@pytest.mark.parametrize('case', ['outer_unknown', 'outer_missing', 'camera_unknown'])
+def test_camera_orchestrator_rejects_unknown_or_missing_keys(tmp_path, case):
+    from rm27_sim.autopilot.px4_camera import load_config
+    path = camera_config(tmp_path)
+    values = json.loads(path.read_text())
+    if case == 'outer_unknown':
+        values['unrecognized'] = 1
+    elif case == 'outer_missing':
+        values.pop('hover_height_m')
+    else:
+        values['camera']['unrecognized'] = 1
+    path.write_text(json.dumps(values))
+    with pytest.raises((ValueError, TypeError)):
+        load_config(path)
+
+
+def test_camera_orchestrator_payload_budget_covers_declared_frames(tmp_path):
+    from rm27_sim.autopilot.px4_camera import load_config
+    path = camera_config(tmp_path)
+    values, camera = load_config(path)
+    assert camera.max_payload_bytes == camera.max_frames * camera.width * camera.height * 3
+    values['camera']['max_payload_bytes'] -= 1
+    path.write_text(json.dumps(values))
+    with pytest.raises(ValueError, match='payload budget'):
+        load_config(path)
+
+
+@pytest.mark.parametrize('updates', [dict(max_wall_s=601), dict(max_simulation_s=8)])
+def test_camera_orchestrator_requires_bounded_complete_mission_window(tmp_path, updates):
+    from rm27_sim.autopilot.px4_camera import load_config
+    path = camera_config(tmp_path)
+    values = json.loads(path.read_text())
+    values.update(updates)
+    path.write_text(json.dumps(values))
+    with pytest.raises(ValueError, match='bounded wall deadline'):
+        load_config(path)
+
+
+@pytest.fixture
+def camera_orchestrator():
+    pytest.importorskip('rm27_px4_sitl')
+    pytest.importorskip('rm27_tracking')
+    pytest.importorskip('pyulog')
+    from rm27_sim.autopilot.px4_camera import run
+    return run
+
+
+@pytest.mark.parametrize('instance', [-1, 0, 201, True, 1.5])
+def test_camera_orchestrator_validates_instance_before_firmware_or_output(tmp_path, monkeypatch,
+                                                                        camera_orchestrator, instance):
+    monkeypatch.setattr('rm27_px4_sitl.build.verify',
+                        lambda *args: pytest.fail('firmware touched before instance validation'))
+    output = tmp_path / 'result'
+    with pytest.raises(ValueError, match='instance must be an integer in'):
+        camera_orchestrator(camera_config(tmp_path), output, tmp_path / 'firmware', instance=instance)
+    assert not output.exists()
+
+
+def test_camera_orchestrator_preserves_existing_output(tmp_path, monkeypatch, camera_orchestrator):
+    monkeypatch.setattr('rm27_px4_sitl.build.verify',
+                        lambda *args: pytest.fail('firmware touched before output validation'))
+    output = tmp_path / 'result'
+    output.mkdir()
+    marker = output / 'user-evidence.txt'
+    marker.write_text('keep this')
+    with pytest.raises(FileExistsError):
+        camera_orchestrator(camera_config(tmp_path), output, tmp_path / 'firmware')
+    assert list(output.iterdir()) == [marker]
+    assert marker.read_text() == 'keep this'
+
+
+def test_camera_orchestrator_reports_missing_optional_dependency(tmp_path, monkeypatch):
+    import builtins
+    from rm27_sim.autopilot.px4_camera import run
+    original_import = builtins.__import__
+
+    def without_sitl(name, *args, **kwargs):
+        if name == 'rm27_px4_sitl.build':
+            raise ModuleNotFoundError("No module named 'rm27_px4_sitl'")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, '__import__', without_sitl)
+    output = tmp_path / 'result'
+    with pytest.raises(RuntimeError, match='requires rm27-px4-sitl.*README installation'):
+        run(camera_config(tmp_path), output, tmp_path / 'firmware')
+    assert not output.exists()
+
+
+def test_camera_hover_cli_missing_config_has_clear_failure(tmp_path, camera_orchestrator):
+    output = tmp_path / 'result'
+    result = subprocess.run([sys.executable, '-m', 'rm27_sim', 'px4-camera-hover',
+                             '--config', str(tmp_path / 'missing.json'), '--output', str(output),
+                             '--firmware-source', str(tmp_path / 'firmware')],
+                            cwd=Path(__file__).resolve().parents[1], text=True,
+                            capture_output=True, timeout=20)
+    assert result.returncode == 1
+    assert 'PX4 camera hover failed:' in result.stderr and 'No such file' in result.stderr
+    assert 'Traceback' not in result.stderr and 'UnboundLocalError' not in result.stderr
+    assert not output.exists()
+
+
+def test_camera_hover_cli_missing_firmware_has_clear_failure(tmp_path, camera_orchestrator):
+    output = tmp_path / 'result'
+    result = subprocess.run([sys.executable, '-m', 'rm27_sim', 'px4-camera-hover',
+                             '--output', str(output), '--firmware-source', str(tmp_path / 'missing-firmware')],
+                            cwd=Path(__file__).resolve().parents[1], text=True,
+                            capture_output=True, timeout=20)
+    assert result.returncode == 1
+    assert 'PX4 camera hover failed:' in result.stderr
+    assert 'Traceback' not in result.stderr and 'UnboundLocalError' not in result.stderr
+    assert not output.exists()
+
+
+def test_composition_exception_survives_secondary_summary_failure(tmp_path, monkeypatch, camera_orchestrator):
+    """Exercise only the failure boundary; no model compilation or flight occurs."""
+    from rm27_sim.autopilot import px4_camera
+    firmware = tmp_path / 'firmware'
+    binary = firmware / 'build/px4_sitl_default/bin/px4'
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b'never executed')
+    field = tmp_path / 'field'
+    field.mkdir()
+    model = field / 'model.xml'
+    model.write_text('<mujoco/>')
+    monkeypatch.setattr('rm27_px4_sitl.build.verify', lambda source: firmware)
+    monkeypatch.setattr('rm27_sim.integration.field.current_field',
+                        lambda **kwargs: (model, {}, {'runtime_hashes': {}}))
+
+    def composition_failure(*args, **kwargs):
+        raise RuntimeError('injected composition failure')
+
+    monkeypatch.setattr('rm27_sim.integration.field.compose_development', composition_failure)
+    publish = px4_camera._publish
+
+    def publication_failure(output, summary):
+        if 'failure' in summary:
+            raise OSError('secondary publication failure')
+        return publish(output, summary)
+
+    monkeypatch.setattr(px4_camera, '_publish', publication_failure)
+    output = tmp_path / 'result'
+    with pytest.raises(RuntimeError, match='injected composition failure') as caught:
+        camera_orchestrator(camera_config(tmp_path), output, firmware)
+    assert any('secondary publication failure' in note for note in caught.value.__notes__)
+    retained = json.loads((output / 'summary.json').read_text())
+    assert retained['passed'] is False and retained['status'] != 'PASS'
+    assert retained['original_inputs_unchanged'] is False
+    assert not (output / 'flight').exists()

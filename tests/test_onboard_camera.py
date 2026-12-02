@@ -3,11 +3,14 @@ import hashlib
 import json
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
+
 import cv2
 import mujoco
 import numpy as np
 import pytest
+
 from rm27_sim.replay.onboard_camera import CameraConfig, OnboardRecording, apply_marker_light
+
 pytest.importorskip('rm27_tracking', reason='Install the validated rm27-tracking wheel')
 from rm27_tracking.recording import RecordingSource, RecordingWriteError, RecordingWriter
 
@@ -388,6 +391,123 @@ def test_original_render_error_survives_cleanup_failure(plant,tmp_path,monkeypat
     assert len(list(RecordingSource(output/'recording',allow_incomplete=True)))==1
 
 
+@pytest.fixture
+def recorded_sitl(tmp_path):
+    """Small real model/log/payload fixture; no browser dependency or rendering."""
+    root=tmp_path/'recorded-flight'
+    flight=root/'flight'
+    flight.mkdir(parents=True)
+    scene=tmp_path/'recorded-scene.mjb'
+    model=mujoco.MjModel.from_xml_string('''<mujoco><worldbody>
+      <site name="slot_1" pos="10 20 30"/>
+      <geom name="visual_setup_temporary_support" type="box" size=".2 .2 .02"/>
+      <body name="drone_1"><freejoint name="drone_1_free"/>
+        <geom name="drone_1_visual" type="sphere" size=".01" mass=".15" group="5"/>
+        <camera name="sitl_camera" pos=".06 0 .008" xyaxes="0 -1 0 0 0 1"/>
+      </body></worldbody></mujoco>''')
+    mujoco.mj_saveModel(model,str(scene))
+    scene_hash=hashlib.sha256(scene.read_bytes()).hexdigest()
+    root.joinpath('summary.json').write_text(json.dumps(dict(passed=True,source_kind='simulation')))
+    summary=dict(passed=True,scene=str(scene),scene_sha256=scene_hash,
+                 versions={'mujoco':mujoco.__version__},frames_written=3,
+                 events=[dict(event='setup_support_removed',simulation_s=1.5)])
+    flight.joinpath('summary.json').write_text(json.dumps(summary))
+    c=float(np.sqrt(.5))
+    rows=[dict(simulation_s=t,phase='VISUAL',controls=[0.,0.,0.,0.],
+               physical_state=dict(timestamp=t,position=position,velocity=[0.,0.,0.],
+                                   quaternion=quaternion))
+          for t,position,quaternion in ((1.,[1.,2.,-3.],[c,0.,0.,-c]),
+                                       (1.5,[2.,3.,-4.],[1.,0.,0.,0.]),
+                                       (2.,[3.,4.,-5.],[c,0.,0.,c]))]
+    flight.joinpath('frames.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    images=[np.arange(12,dtype=np.uint8).reshape(2,2,3),
+            np.arange(60,72,dtype=np.uint8).reshape(2,2,3)]
+    writer=RecordingWriter(flight/'camera/recording',24)
+    try:
+        for sequence,(timestamp,image) in enumerate(zip((1_000_000_000,2_000_000_000),images)):
+            writer.append(image,dict(sequence=sequence,source_sequence=sequence,stream_id=0,
+                timestamp_ns=timestamp,clock_domain='mujoco_simulation',
+                timestamp_semantic='simulation_state',received_monotonic_ns=100+sequence,
+                source_kind='simulation',driver_flags=0,driver_metadata_available=False,
+                flight_phase='VISUAL',source_version={'scene_sha256':scene_hash},
+                format=dict(fourcc='RGB3',width=2,height=2,stride=6,sizeimage=12)))
+        writer.finish()
+    finally:
+        if not writer.closed:
+            writer.finish(complete=False,reason='fixture_failed')
+    return SimpleNamespace(root=root,flight=flight,scene=scene,scene_hash=scene_hash,
+                           summary=summary,rows=rows,images=images)
+
+
+def test_recorded_sitl_pose_replay_and_original_rgb_seek(recorded_sitl):
+    from rm27_sim.replay.sitl_browser import RecordedFlight
+    fixture=recorded_sitl
+    replay=RecordedFlight(fixture.root)
+    try:
+        np.testing.assert_array_equal(replay.times,[1.,1.5,2.])
+        np.testing.assert_allclose(replay.positions,[[11.,18.,33.],[12.,17.,34.],[13.,16.,35.]])
+        row=replay.apply(0)
+        assert row['simulation_s']==fixture.rows[0]['simulation_s']
+        assert row['phase']==fixture.rows[0]['phase']
+        np.testing.assert_array_equal(row['physical_state']['position'],
+                                      fixture.rows[0]['physical_state']['position'])
+        body=replay.model.body('drone_1').id
+        np.testing.assert_allclose(replay.data.xpos[body],[11.,18.,33.])
+        np.testing.assert_allclose(replay.data.xmat[body].reshape(3,3),
+                                   [[0.,-1.,0.],[1.,0.,0.],[0.,0.,1.]],atol=1e-12)
+        # Seeking backward restores logged poses; it never steps the controller.
+        replay.apply(2)
+        replay.apply(0)
+        np.testing.assert_allclose(replay.data.xpos[body],[11.,18.,33.])
+        assert [replay.camera_index(t) for t in (-10.,1.,1.99,2.,100.)]==[0,0,0,1,1]
+        for index,image in enumerate(fixture.images):
+            np.testing.assert_array_equal(replay.image(index),image)
+        assert hashlib.sha256(fixture.scene.read_bytes()).hexdigest()==fixture.scene_hash
+    finally:
+        replay.close()
+
+
+def test_recorded_sitl_random_access_rechecks_payload_integrity(recorded_sitl):
+    from rm27_sim.replay.sitl_browser import RecordedFlight
+    replay=RecordedFlight(recorded_sitl.root)
+    try:
+        payload=recorded_sitl.flight/'camera/recording/payload.bin'
+        with payload.open('r+b',buffering=0) as stream:
+            stream.seek(12)
+            stream.write(b'\xff')
+        with pytest.raises(ValueError,match='hash|SHA|sha|integrity'):
+            replay.image(1)
+    finally:
+        replay.close()
+
+
+def test_recorded_sitl_rejects_camera_from_another_scene(recorded_sitl):
+    from rm27_sim.replay.sitl_browser import RecordedFlight
+    path=recorded_sitl.flight/'camera/recording/frames.jsonl'
+    rows=[json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]['source_version']['scene_sha256']='0'*64
+    path.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    with pytest.raises(ValueError,match='provenance'):
+        RecordedFlight(recorded_sitl.root)
+
+
+@pytest.mark.parametrize('failure',['scene_hash','mujoco_version','frame_order'])
+def test_recorded_sitl_rejects_inconsistent_sources(recorded_sitl,failure):
+    from rm27_sim.replay.sitl_browser import RecordedFlight
+    fixture=recorded_sitl
+    if failure=='scene_hash':
+        with fixture.scene.open('ab') as stream:
+            stream.write(b'changed after recording')
+    elif failure=='mujoco_version':
+        fixture.summary['versions']['mujoco']='0.0.0'
+        (fixture.flight/'summary.json').write_text(json.dumps(fixture.summary))
+    else:
+        fixture.rows[1]['simulation_s']=fixture.rows[0]['simulation_s']
+        (fixture.flight/'frames.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in fixture.rows))
+    with pytest.raises(ValueError):
+        RecordedFlight(fixture.root)
+
+
 def test_body_camera_axes_projection_and_distance_from_actual_pixels(tmp_path):
     """Independent asymmetric world markers check orientation and perspective."""
     config=CameraConfig(width=320,height=240,fps=20,max_frames=4,max_payload_bytes=4*320*240*3)
@@ -439,3 +559,107 @@ def test_body_camera_axes_projection_and_distance_from_actual_pixels(tmp_path):
     assert red(images[-1]).sum()>3*red(images[0]).sum()
     for frame,rgb in zip(RecordingSource(tmp_path/'axes/recording'),images):
         np.testing.assert_array_equal(frame.image,rgb[:,:,::-1])
+
+
+def dashboard_logs(fixture):
+    rows=fixture.rows
+    rows[0]['telemetry']=dict(quaternion=[np.sqrt(.5),0,0,np.sqrt(.5)],attitude_time=1.,
+        local_position=[10,20,-30],local_velocity=[3,4,0],local_time=1.,
+        mode='OFFBOARD',armed=True,heartbeat_time=1.,
+        source_timing={'ATTITUDE_QUATERNION':{'valid':True},'LOCAL_POSITION_NED':{'valid':True}})
+    rows[2]['telemetry']={**rows[0]['telemetry'],'attitude_time':1.6,'local_time':1.6}
+    fixture.flight.joinpath('frames.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    source=json.loads((fixture.flight/'camera/recording/frames.jsonl').open().readline())
+    result=dict(stream_epoch=0,source_sequence=0,simulation_timestamp_us=1_000_000,
+                rgb_sha256=source['sha256'],metadata=source,
+                estimate=dict(state='TRACKING',pixel_measurement=dict(valid=True,new_measurement=True,
+                    tracker_confirmed=True,selected_count=1,coordinate_frame='source_image_pixel_centers',
+                    source_sequence=0,timestamp_us=1_000_000,source_width=2,source_height=2,
+                    center={'valid':True,'x':0.,'y':0.},bbox_xywh=[0,0,1,1])))
+    path=fixture.root/'vision/results.jsonl';path.parent.mkdir()
+    path.write_text(json.dumps(result)+'\n')
+    commands=[]
+    for t,host in ((.9,90),(1.,110),(1.9,150)):
+        commands.append(dict(event='setpoint',simulation_s=t,position_ned_m=[t,2,3],yaw_rad=.2,
+                             source_identity=[0,0],observation_fresh=True,host_pre_send_monotonic_ns=host))
+        if t!=1.9: # A final command without completion must never be labelled sent.
+            commands.append(dict(event='setpoint_send_completed',simulation_s=t,
+                                 source_identity=[0,0],host_monotonic_ns=host+1))
+    (fixture.root/'observations.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in commands))
+    return result
+
+
+def test_passive_fixed_route_replay_uses_actual_send_log_and_labels_origin(recorded_sitl):
+    from rm27_sim.replay.sitl_browser import RecordedFlight
+    from rm27_sim.replay.sitl_dashboard import camera_html
+    events = [dict(event='setpoint', simulation_s=.9, position_ned_m=[-.8,.6,-1.33175],
+                   yaw_rad=.2, command_origin='fixed_waypoint', source_identity=None,
+                   observation_fresh=False, host_pre_send_monotonic_ns=90),
+              dict(event='setpoint_send_completed', simulation_s=.9, source_identity=None,
+                   host_monotonic_ns=91)]
+    path = recorded_sitl.flight/'setpoints.jsonl'
+    path.write_text(''.join(json.dumps(e)+'\n' for e in events))
+    replay = RecordedFlight(recorded_sitl.root)
+    try:
+        snapshot = replay.snapshot(0)
+        assert snapshot['detection'] is None
+        assert snapshot['command']['position_ned_m'] == [-.8,.6,-1.33175]
+        assert snapshot['command']['command_origin'] == 'fixed_waypoint'
+        html = camera_html(replay.image(0), snapshot)
+        assert '固定航點／無影像回授' in html
+        assert '保持指令／觀測過期' not in html
+    finally:
+        replay.close()
+    events[0]['observation_fresh'] = True
+    path.write_text(''.join(json.dumps(e)+'\n' for e in events))
+    with pytest.raises(ValueError, match='cannot claim an image observation'):
+        RecordedFlight(recorded_sitl.root)
+
+
+def test_dashboard_sources_are_frame_matched_and_never_use_future_or_truth(recorded_sitl,monkeypatch):
+    from rm27_sim.replay.sitl_browser import RecordedFlight
+    from rm27_sim.replay.sitl_dashboard import camera_html,telemetry_html
+    import base64
+    import re
+    dashboard_logs(recorded_sitl)
+    # Changing the replay host epoch cannot change recorded-state association.
+    monkeypatch.setattr('rm27_tracking.recording.monotonic_ns',lambda:9_000_000_000_000_000_000)
+    replay=RecordedFlight(recorded_sitl.root)
+    try:
+        first,last=replay.snapshot(0),replay.snapshot(1)
+        np.testing.assert_allclose(first['state']['attitude'],[0,0,90],atol=1e-10)
+        assert first['state']['position']==[10,20,-30] # Distinct from physical_state.
+        assert first['state']['velocity']==[3,4,0]
+        assert first['command']['timestamp_ns']==900_000_000
+        assert last['command']['timestamp_ns']==1_000_000_000
+        assert last['state']['attitude'] is last['state']['position'] is None # Stale.
+        assert last['state']['mode']=='OFFBOARD'
+        assert first['detection']['confirmed'] and last['detection'] is None
+        assert replay.snapshot(0)==first # Backward seek cannot retain a later state.
+        raw=replay.image(0)
+        for annotations in (False,True):
+            html=camera_html(raw,first,annotations)
+            encoded=base64.b64decode(re.search(r'base64,([A-Za-z0-9+/=]+)',html)[1])
+            decoded=cv2.imdecode(np.frombuffer(encoded,np.uint8),cv2.IMREAD_COLOR)
+            np.testing.assert_array_equal(decoded[:,:,::-1],raw)
+            assert ('data-testid="detection-overlay"' in html)==annotations
+        assert '90.0' in telemetry_html(first)
+    finally:replay.close()
+
+
+@pytest.mark.parametrize('failure',['hash','duplicate','timestamp','pixels','send'])
+def test_dashboard_rejects_mismatched_detection_and_send_evidence(recorded_sitl,failure):
+    from rm27_sim.replay.sitl_browser import RecordedFlight
+    result=dashboard_logs(recorded_sitl)
+    path=recorded_sitl.root/'vision/results.jsonl'
+    if failure=='hash':result['rgb_sha256']='0'*64
+    elif failure=='timestamp':result['simulation_timestamp_us']+=1
+    elif failure=='pixels':result['estimate']['pixel_measurement']['source_width']=640
+    elif failure=='send':
+        events=recorded_sitl.root/'observations.jsonl'
+        rows=[json.loads(line) for line in events.read_text().splitlines()]
+        rows[1]['source_identity']=[0,123]
+        events.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    path.write_text((json.dumps(result)+'\n')*(2 if failure=='duplicate' else 1))
+    with pytest.raises(ValueError,match='mismatch|unmatched'):
+        RecordedFlight(recorded_sitl.root)

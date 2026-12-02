@@ -1,0 +1,11 @@
+{
+  "width": 640,
+  "height": 480,
+  "fps": 30,
+  "frames": 300,
+  "max_payload_bytes": 536870912,
+  "distance_scale": 1.5,
+  "elevation_deg": -30,
+  "azimuth_start_deg": 135,
+  "azimuth_end_deg": 165
+}
