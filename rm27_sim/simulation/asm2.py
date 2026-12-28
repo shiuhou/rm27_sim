@@ -144,10 +144,48 @@ class Plant:
         return result
 
 
+class ContactOutcomePolicy:
+    """Shared task interpretation; raw geometry rejection tags stay unchanged.
+
+    Legacy remains the default for frozen callers. Outcome v1 removes only
+    aircraft-part membership and repeated target-touch permanent vetoes.
+    """
+    LEGACY = 'rm27.patch_exclusive.v1'
+    OUTCOME = 'rm27.contact_outcome.v1'
+
+    def __init__(self, profile=LEGACY):
+        if profile not in (self.LEGACY, self.OUTCOME):
+            raise ValueError(f'UNKNOWN_CONTACT_OUTCOME_PROFILE: {profile}')
+        self.profile = profile
+
+    @property
+    def outcome_based(self):
+        return self.profile == self.OUTCOME
+
+    def qualified(self, records):
+        return bool(records) and not any(
+            reason != 'WRONG_AIRCRAFT_GEOM' or not self.outcome_based
+            for record in records for reason in record['rejected'])
+
+    def forbidden(self, records):
+        return any('WRONG_SURFACE' in record['rejected'] or
+                   (not self.outcome_based and 'WRONG_AIRCRAFT_GEOM' in record['rejected'])
+                   for record in records)
+
+    def blocks_recovery(self, forbidden, secondary):
+        return bool(forbidden or (secondary and not self.outcome_based))
+
+    def contact_free_window(self, interval, last_contact):
+        """Every hold interval must start after the existing 30 ms dwell."""
+        return (not interval['active_contact'] and last_contact is not None
+                and interval['start_s']-last_contact >= .03-1e-9)
+
+
 class ContactScorer:
     """Read the completed solver interval before any endpoint recomputation."""
 
     def __init__(self, plant, mapping, metadata, config):
+        self.policy = ContactOutcomePolicy(config.get('contact_outcome_profile', ContactOutcomePolicy.LEGACY))
         self.model, self.body = plant.model, plant.body
         self.center = np.asarray(mapping['armor_surface_center_m'])
         self.normal = np.asarray(mapping['armor_normal'], dtype=float)
