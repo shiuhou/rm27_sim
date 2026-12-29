@@ -1,5 +1,25 @@
 # RM27 模擬器設計
 
+## 現行 ASM2 · 從模型身分追到評分輸入
+
+下圖沿 [asm2.py](../../rm27_sim/simulation/asm2.py) 追蹤仿真和記錄端。箭頭表示資料依賴。控制端可讀的感測資料另由各任務入口決定。
+
+```mermaid
+flowchart TD
+    A["aircraft.json 的預設 XML"] --> B{"compose_scene 核對 SHA-256"}
+    B -->|不符| E["拒絕建場"]
+    B -->|相符| C["組合機體與場地"]
+    F["機體資料和場地配置"] --> C
+    C --> D["仿真步進"]
+    D --> G["ContactScorer.active 取得接觸紀錄"]
+    P["ContactOutcomePolicy 選擇禁用分類"] --> H
+    G --> H["interval_stream_row 建立區間紀錄"]
+    D -->|步前與步後狀態| H
+    H --> I["保留幾何、事件及所啟用的淨空資料"]
+```
+
+[評分測試](../../tests/test_asm2_scoring.py) 覆蓋原預設、具名策略和缺少幾何距離的區間。
+
 ## Current component boundary (2026-11-13)
 
 Shared native execution/scoring lives in `rm27_sim.simulation.asm2`, geometry
@@ -75,7 +95,7 @@ it. Historical evidence and original scorer/physics semantics remain frozen.
 離線門檻crossing只有在不是接觸前誤報、位於登記事件窗口且送達／控制網格早於安全期限時，才可列為候選時序機會；仍不等於已有有效估測、足夠致動響應或成功恢復。已分析過的歷史留出不再具備本方法prospective unseen驗證資格。
 
 
-可選 supervisor 依 [ASM2_ESTIMATION_MODES.md](ASM2_ESTIMATION_MODES.md) 分開輸出 estimator 和 recovery 的允許集合、選中模式、能力缺口及轉換原因，不輸出 CTBR。來源／frame／時間／epoch 屬逐通道契約；重力方向、世界姿態和表面法向不互相替代。模式可跳過或重疊，實際執行仍須通過原控制器的完整輸入、安全與截止閘門。Supervisor 不清除舊故障或接觸歷史，也不自行選新等待時長。
+可選 supervisor 依 [ASM2_ESTIMATION_MODES.md](https://github.com/shiuhou/rm27_drones/blob/6edecde12dd11aa03b073afffd690b99234ae95a/components/rm27_non_rl/.agents/docs/ASM2_ESTIMATION_MODES.md) 分開輸出 estimator 和 recovery 的允許集合、選中模式、能力缺口及轉換原因，不輸出 CTBR。來源／frame／時間／epoch 屬逐通道契約；重力方向、世界姿態和表面法向不互相替代。模式可跳過或重疊，實際執行仍須通過原控制器的完整輸入、安全與截止閘門。Supervisor 不清除舊故障或接觸歷史，也不自行選新等待時長。
 
 ## 感測驅動狀態重放
 

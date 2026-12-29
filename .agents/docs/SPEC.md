@@ -1,5 +1,7 @@
 # RM27 模擬器研究規格
 
+接觸紀錄須保留評分設定、區間、接觸分類及有效性。未計算的目標淨空保留空值。既有預設與明選的 rm27.contact_outcome.v1 分開解讀。
+
 ## Shared simulator boundary (2026-11-13)
 
 `components/rm27_sim` owns reusable native physics, scenes, sensing, scoring
@@ -71,7 +73,7 @@ Brief Normal Release 的控制輸入契約包含機體至世界姿態、FLU 機�
 R2.1 只允許離線候選的偵測／估測診斷，保留正式1g偵測器、控制器、物理及首觸scorer。報告必須把接觸物理真值、由保存資料重建的訊號、合成估測及實際感測量測分列；沒有實際資料不得補稱實機證據。每條時間軸區分取得、送達、首控、實際電機響應與首次禁碰。只有5ms狀態檔時，電機開始響應只能給區間；既有原生重播的精確時間僅在來源雜湊相同時復用。首控前失敗、送達太晚、輸入缺失及控制已作用後失敗須分開，不從時間先後單獨宣稱控制律根因。
 
 
-可選 estimator／recovery supervisor 的能力、事件 epoch、來源及模式進出契約見 [ASM2_ESTIMATION_MODES.md](ASM2_ESTIMATION_MODES.md)。模式判定不發控制命令，不替換現有控制器，也不使未驗證估測自動變為可信。獨立完整性證據不足時，trusted estimation 資格明確為 `UNSUPPORTED`。接觸後平移須重新建立適用 epoch；延遲的事件前樣本不得改標時間或作新 epoch 輸入。
+可選 estimator／recovery supervisor 的能力、事件 epoch、來源及模式進出契約見 [ASM2_ESTIMATION_MODES.md](https://github.com/shiuhou/rm27_drones/blob/6edecde12dd11aa03b073afffd690b99234ae95a/components/rm27_non_rl/.agents/docs/ASM2_ESTIMATION_MODES.md)。模式判定不發控制命令，不替換現有控制器，也不使未驗證估測自動變為可信。獨立完整性證據不足時，trusted estimation 資格明確為 `UNSUPPORTED`。接觸後平移須重新建立適用 epoch；延遲的事件前樣本不得改標時間或作新 epoch 輸入。
 
 ## R2.2-B 感測驅動估測
 

@@ -1,5 +1,9 @@
 # RM27 模擬器研究路線
 
+## ASM2 區間證據 · dacc670
+
+發布既有選配接觸策略與 interval_stream_row。釘選版本的三項評分測試通過。只有模型載入及軟體回歸結果，未新增閉環成功案例。
+
 自2026-11-13起，傳統規劃、引導、估測與恢復研究正式稱為 **RM27 Non-RL**，
 由`../rm27_non_rl`承接；現行路線見該component的`.agents/docs/ROADMAP.md`，
 唯一活動進度在其`plan_asm2_autonomous_handover_01.md` §0。
