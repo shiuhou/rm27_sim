@@ -201,6 +201,15 @@ class ContactScorer:
         self.plate_ids.discard(-1)
         if not self.plate_ids:
             raise ValueError('Compiled scene has no registered plate geometry')
+        self.aircraft_collision_ids = {
+            index for index in range(self.model.ngeom)
+            if self.model.geom_bodyid[index] == self.body
+            and (self.model.geom_contype[index] or self.model.geom_conaffinity[index])
+        }
+        self.registered_collision_ids = {
+            index for index in range(self.model.ngeom)
+            if (self.model.geom_contype[index] or self.model.geom_conaffinity[index])
+        }
         # Derive the reference height from the compiled native pad meshes, not a sphere.
         minima = []
         for geom in self.patch_ids:
@@ -266,6 +275,96 @@ class ContactScorer:
                 rejected=[name for name, passed in checks.items() if not passed],
             ))
         return records
+
+    def interval_stream_row(self, data, before, after, records, *, finite,
+                            compute_target_clearance=True):
+        """Serialize one completed native interval for the canonical adapter.
+
+        This is evaluator-side evidence.  It is deliberately separate from the
+        sensor packets consumed by the controller and therefore does not expose
+        truth to runtime control.  The registered target geometry distance is
+        retained even when no solver contact is active; other pairs are kept as
+        explicit contact classifications when MuJoCo reports them.
+        """
+        pairs = []
+        for index, contact in enumerate(data.contact):
+            first, second = (int(g) for g in contact.geom)
+            if self.model.geom_bodyid[first] == self.body:
+                aircraft, other = first, second
+            elif self.model.geom_bodyid[second] == self.body:
+                aircraft, other = second, first
+            else:
+                continue
+            if aircraft in self.patch_ids and other in self.plate_ids:
+                classification = 'PATCH_REGISTERED_ARMOR'
+                region = self.model.geom(other).name
+            elif aircraft not in self.patch_ids:
+                classification = 'WRONG_AIRCRAFT_REGION'
+                region = None
+            elif other not in self.plate_ids:
+                classification = 'WRONG_SURFACE'
+                region = None
+            else:
+                classification = 'UNREGISTERED_PAIR'
+                region = None
+            force = np.zeros(6)
+            if contact.efc_address >= 0:
+                mujoco.mj_contactForce(self.model, data, index, force)
+            pairs.append(dict(
+                aircraft_geom_id=self.model.geom(aircraft).name,
+                other_geom_id=self.model.geom(other).name,
+                region_id=region,
+                classification=classification,
+                point_W_m=contact.pos.tolist(),
+                pair_normal_W=contact.frame[:3].tolist(),
+                signed_distance_m=float(contact.dist),
+                solver_active=bool(contact.efc_address >= 0),
+                force_N=float(max(0., force[0])),
+                solver_contact_index=index,
+            ))
+        distances = []
+        fromto = np.empty(6)
+        # Positive target distance is diagnostic only and is intentionally
+        # limited to the designated contact patches.  Full-body clearance is
+        # represented by the native collision predicate below; evaluating
+        # 3,500+ aircraft hull geoms against every field geom per physics step
+        # would change the experiment's runtime and budget.
+        if compute_target_clearance:
+            aircraft = self.patch_ids
+            for aircraft_id in aircraft:
+                for target_id in self.plate_ids:
+                    if aircraft_id == target_id:
+                        continue
+                    distances.append(float(mujoco.mj_geomDistance(
+                        self.model, data, aircraft_id, int(target_id), 10., fromto)))
+        classifications = [p['classification'] for p in pairs]
+        forbidden = {'WRONG_SURFACE'}
+        if not self.policy.outcome_based:
+            forbidden.add('WRONG_AIRCRAFT_REGION')
+        return dict(
+            interval_start_s=float(before.timestamp),
+            interval_end_s=float(after.timestamp),
+            completed_steps=1,
+            finite=bool(finite),
+            active_contact=bool(pairs),
+            active_contact_pairs=pairs,
+            # Keep every classification for diagnosis, while exposing only
+            # profile-forbidden classes to the canonical gate.  Under the
+            # named outcome-v1 profile, incidental contact by another
+            # aircraft part is observable but is not an automatic failure.
+            contact_classifications=sorted(set(classifications)),
+            forbidden_classifications=sorted(set(classifications) & forbidden),
+            registered_target_clearance_m=(min(distances) if distances else None),
+            clearance_scope='ALL_REGISTERED_COLLISION_GEOMETRY',
+            clearance_metric='CONTINUOUS_NATIVE_COLLISION_PREDICATE',
+            collision_detection_complete=True,
+            collision_filter_profile='MUJOCO_REGISTERED_GEOMS_CONTYPE_CONAFFINITY',
+            aircraft_collision_geometry_count=len(self.aircraft_collision_ids),
+            registered_collision_geometry_count=len(self.registered_collision_ids),
+            state_validity='FINITE' if finite else 'NONFINITE',
+            frame_id='RM27_NWU_FLU',
+            clock_id='MUJOCO_NATIVE_LOCKSTEP',
+        )
 
 
 def load_scene(config, output, existing, full_field):

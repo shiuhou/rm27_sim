@@ -32,3 +32,31 @@ def test_incidental_contact_does_not_veto_but_restarts_hold():
     assert not policy.contact_free_window(dict(start_s=2., active_contact=False), 1.98)
     assert policy.contact_free_window(dict(start_s=2.01, active_contact=False), 1.98)
     assert not policy.contact_free_window(dict(start_s=2., active_contact=False), None)
+
+
+def test_interval_stream_retains_missing_clearance_and_geometry_counts():
+    from types import SimpleNamespace
+    import mujoco
+    from rm27_sim.simulation.asm2 import ContactScorer
+
+    model = mujoco.MjModel.from_xml_string("""
+        <mujoco>
+          <asset><mesh name="pad" vertex="0 0 0 1 0 0 0 1 0 0 0 1"/></asset>
+          <worldbody>
+            <geom type="sphere" size=".1" name="plate"/>
+            <body pos="0 0 2"><freejoint/><geom type="mesh" mesh="pad" name="contact"/></body>
+          </worldbody>
+        </mujoco>""")
+    scorer = ContactScorer(
+        SimpleNamespace(model=model, body=1),
+        dict(armor_surface_center_m=[0, 0, 0], armor_normal=[0, 0, 1],
+             slope_axis=[1, 0, 0], across_axis=[0, 1, 0],
+             contact_region_halfsize_slope_across_m=[1, 1], registered_contact_geoms=['plate']),
+        dict(contact_patches=[dict(name='contact')]), dict(front_plate_backing_indices=[]))
+    row = scorer.interval_stream_row(mujoco.MjData(model), SimpleNamespace(timestamp=1.),
+                                     SimpleNamespace(timestamp=1.001), [], finite=True,
+                                     compute_target_clearance=False)
+    assert row['registered_target_clearance_m'] is None
+    assert row['aircraft_collision_geometry_count'] == 1
+    assert row['registered_collision_geometry_count'] == 2
+    assert not row['active_contact']
